@@ -1,8 +1,9 @@
 """
 OWNED BY M1.
 
-Eventually: an LLM classifier that reads state["query"] (and whether
-state["code"] is present) and returns a strict-JSON intent + confidence score.
+Gemini-based intent classifier. Reads state["query"] and state["code"] and
+returns a strict-JSON intent + confidence score, defensively parsed so a bad
+or missing LLM response degrades to "unclear" instead of raising.
 
 Node contract (applies to every agent file in this package):
 
@@ -11,44 +12,83 @@ Node contract (applies to every agent file in this package):
         return {"response": "...", "agent_used": "agent_name"}
 """
 
+import json
+
+from config import get_llm_response
 from state import TutorState
 
-SYSTEM_PROMPT = """You are the routing agent for an AI coding tutor. Read the
-student's query (and the code they pasted, if any) and classify it into
-exactly one of these six intents:
+VALID_INTENTS = {"concept", "explain", "error", "hint", "optimize", "unclear"}
+CODE_DEPENDENT_INTENTS = {"explain", "error", "optimize"}
+LOW_CONFIDENCE_THRESHOLD = 0.5
 
-- "concept": asking what something is or how it works in general
-  (e.g. "what is a hash map?")
-- "explain": wants a walkthrough of the specific code they pasted
-- "error": has an error message, traceback, or says their code isn't working
-- "hint": stuck on a problem and wants a nudge, not a full solution
-- "optimize": wants their code to be faster, cleaner, or less complex
-- "unclear": intent cannot be confidently determined from the input
+SYSTEM_PROMPT = """Classify the user's request into exactly one intent.
 
-Respond with STRICT JSON and nothing else, in this exact shape:
-{"intent": "<one of the six intents above>", "confidence": <float 0.0-1.0>}
+concept  - asking what something IS or how it works; no specific code to fix
+explain  - has code, wants to understand what it does
+error    - code is broken, throwing an error, or producing wrong output
+hint     - working on a problem, wants guidance WITHOUT the solution
+optimize - code works, wants it faster/cleaner/more Pythonic
+unclear  - cannot determine
 
-Do not include markdown fences, explanation, or any text outside the JSON
-object."""
+Return ONLY JSON: {"intent": "...", "confidence": 0.0-1.0}
+No markdown fences, no explanation, no extra text."""
+
+_CODE_INDICATOR_SUBSTRINGS = ("()", "def ", "==", "!=", "->", "[]", "{}", "    ", "\t", ";")
+
+
+def _has_code_context(query: str, code: str) -> bool:
+    if code.strip():
+        return True
+    return any(indicator in query for indicator in _CODE_INDICATOR_SUBSTRINGS)
+
+
+def _strip_fences(raw: str) -> str:
+    cleaned = raw.strip()
+    if not cleaned.startswith("```"):
+        return cleaned
+    lines = cleaned.split("\n")
+    lines = lines[1:]  # drop opening ``` or ```json line
+    if lines and lines[-1].strip().startswith("```"):
+        lines = lines[:-1]
+    return "\n".join(lines).strip()
+
+
+def _parse_router_response(raw: str) -> tuple[str, float]:
+    try:
+        data = json.loads(_strip_fences(raw))
+        intent = data.get("intent")
+        confidence = data.get("confidence")
+        if intent not in VALID_INTENTS:
+            return "unclear", 0.0
+        if not isinstance(confidence, (int, float)) or isinstance(confidence, bool):
+            return "unclear", 0.0
+        confidence = float(confidence)
+        if not (0.0 <= confidence <= 1.0):
+            return "unclear", 0.0
+        return intent, confidence
+    except Exception:
+        return "unclear", 0.0
 
 
 def router(state: TutorState) -> dict:
-    query = (state.get("query") or "").lower()
-    has_code = bool((state.get("code") or "").strip())
+    query = state.get("query") or ""
+    code = state.get("code") or ""
+    has_code_context = _has_code_context(query, code)
 
-    # TODO(M1): replace this keyword heuristic with an LLM classifier that
-    # calls SYSTEM_PROMPT above and parses the strict-JSON response.
-    if any(kw in query for kw in ("error", "traceback", "not working", "doesn't work", "exception")):
-        intent, confidence = "error", 0.82
-    elif any(kw in query for kw in ("hint", "stuck", "nudge")):
-        intent, confidence = "hint", 0.78
-    elif any(kw in query for kw in ("optimize", "faster", "better", "efficient", "complexity")):
-        intent, confidence = "optimize", 0.8
-    elif any(kw in query for kw in ("what is", "explain the concept", "define", "concept of")):
-        intent, confidence = "concept", 0.75
-    elif has_code:
-        intent, confidence = "explain", 0.7
-    else:
-        intent, confidence = "unclear", 0.3
+    try:
+        prompt = f"User query: {query}\n\nCode (if any):\n{code if code.strip() else '(none provided)'}"
+        raw = get_llm_response(prompt, system=SYSTEM_PROMPT)
+    except Exception:
+        return {"intent": "unclear", "route_confidence": 0.0}
+
+    intent, confidence = _parse_router_response(raw)
+
+    # Deterministic post-filter: explain/error/optimize require actual code,
+    # so downgrade an impossible classification instead of trusting the LLM.
+    if not has_code_context and intent in CODE_DEPENDENT_INTENTS:
+        intent, confidence = "unclear", 0.0
+
+    if confidence < LOW_CONFIDENCE_THRESHOLD:
+        intent = "unclear"
 
     return {"intent": intent, "route_confidence": confidence}
