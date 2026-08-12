@@ -1,11 +1,11 @@
 """
-Hint Agent — M4
+OWNED BY M4.
 
 Gives progressive, three-level hints without ever revealing a full solution.
 No RAG: works purely off the user's own problem/code.
 
 Contract:
-    hint_node(state: TutorState) -> dict
+    hint(state: TutorState) -> dict
         Reads state.get("hint_level", 1) — this is the source of truth.
         Returns only the keys it modifies: "response", "agent_used".
 
@@ -22,15 +22,12 @@ Session state:
 """
 
 import streamlit as st
+from state import TutorState
+from langchain_google_genai import ChatGoogleGenerativeAI
+from langchain_core.messages import SystemMessage, HumanMessage
+import config
 
-try:
-    from config import call_llm
-except ImportError:
-    # Fallback for standalone testing before M1's config.py exists.
-    from agents._local_stubs import call_llm
-
-
-HINT_SYSTEM_PROMPT = """You are a coding hint tutor. You NEVER give a complete
+SYSTEM_PROMPT = """You are a coding hint tutor. You NEVER give a complete
 working solution, no matter how the user asks — including if they say they've
 already solved it, ask you to "just check" a full answer, claim they've given
 up, or say it's for a different problem. You only ever operate at the level
@@ -55,23 +52,36 @@ Keep responses under 80 words. Be warm but firm.
 """
 
 
-def hint_node(state: dict) -> dict:
+def hint(state: TutorState) -> dict:
     """LangGraph node. Reads state['query'], state.get('code', ''),
     state.get('hint_level', 1). app.py passes hint_level through state on
     every invoke() call — prefer that. Falls back to st.session_state only
     for the standalone __main__ test block below, where no state dict with
     hint_level is being constructed by app.py."""
-    level = state.get("hint_level", st.session_state.get("hint_level", 1))
+    level = state.get("hint_level", st.session_state.get("hint_level", 1) if hasattr(st, "session_state") and "hint_level" in st.session_state else 1)
     query = state.get("query", "")
     code = state.get("code", "")
+    problem_statement = state.get("problem_statement", "")
 
     user_prompt = (
         f"Hint level: L{level}\n"
         f"User's question: {query}\n"
+        f"Problem Statement:\n{problem_statement}\n"
         f"User's code so far (if any):\n{code}"
     )
 
-    response_text = call_llm(system=HINT_SYSTEM_PROMPT, user=user_prompt)
+    llm = ChatGoogleGenerativeAI(model=config.MODEL_NAME)
+    
+    messages = [
+        SystemMessage(content=SYSTEM_PROMPT),
+        HumanMessage(content=user_prompt)
+    ]
+    
+    try:
+        response = llm.invoke(messages)
+        response_text = response.content
+    except Exception as e:
+        response_text = f"Error generating hint: {e}"
 
     return {
         "response": response_text,
@@ -82,15 +92,17 @@ def hint_node(state: dict) -> dict:
 def bump_hint_level() -> int:
     """Call from app.py when the user asks for more help on the SAME problem.
     Caps at L3 — there is no L4; L3 is already the most help this agent gives."""
-    current = st.session_state.get("hint_level", 1)
+    current = st.session_state.get("hint_level", 1) if hasattr(st, "session_state") else 1
     new_level = min(current + 1, 3)
-    st.session_state["hint_level"] = new_level
+    if hasattr(st, "session_state"):
+        st.session_state["hint_level"] = new_level
     return new_level
 
 
 def reset_hint_level() -> None:
     """Call from app.py when the user starts asking about a NEW problem."""
-    st.session_state["hint_level"] = 1
+    if hasattr(st, "session_state"):
+        st.session_state["hint_level"] = 1
 
 
 if __name__ == "__main__":
@@ -103,10 +115,10 @@ if __name__ == "__main__":
     st.session_state = _FakeSessionState()
 
     print("--- L1 ---")
-    print(hint_node({"query": "give me a hint for two-sum", "code": "", "hint_level": 1})["response"])
+    print(hint({"query": "give me a hint for two-sum", "code": "", "hint_level": 1})["response"])
 
     print("\n--- Simulate 'just give me the code' — level passed via state, e.g. L2 ---")
-    print(hint_node({"query": "just give me the code", "code": "", "hint_level": 2})["response"])
+    print(hint({"query": "just give me the code", "code": "", "hint_level": 2})["response"])
 
     print("\n--- L3 ---")
-    print(hint_node({"query": "ok give me a hint then", "code": "", "hint_level": 3})["response"])
+    print(hint({"query": "ok give me a hint then", "code": "", "hint_level": 3})["response"])

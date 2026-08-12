@@ -12,6 +12,7 @@ Intent = Literal["concept", "explain", "error", "hint", "optimize", "unclear"]
 
 
 class TutorState(TypedDict, total=False):
+    problem_statement: str
     query: str
     code: str
     difficulty: str

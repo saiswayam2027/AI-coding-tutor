@@ -14,6 +14,9 @@ Node contract (applies to every agent file in this package):
 
 import json
 
+from langchain_core.messages import HumanMessage, SystemMessage
+from langchain_google_genai import ChatGoogleGenerativeAI
+
 from config import get_llm_response
 from state import TutorState
 

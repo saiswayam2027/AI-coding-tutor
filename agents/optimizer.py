@@ -5,17 +5,16 @@ Analyzes working code and proposes a better approach, grounded in RAG so it
 cites real stdlib tools instead of inventing plausible-sounding ones.
 
 Contract:
-    optimizer_node(state: TutorState) -> dict
+    optimizer(state: TutorState) -> dict
         Returns only the keys it modifies:
         "response", "agent_used", "context", "sources", "used_web_search".
 """
 
-try:
-    from config import call_llm
-    from knowledge import get_context
-except ImportError:
-    # Fallback for standalone testing before M1/M5's files exist.
-    from agents._local_stubs import call_llm, get_context
+from state import TutorState
+from knowledge import get_context
+from langchain_google_genai import ChatGoogleGenerativeAI
+from langchain_core.messages import SystemMessage, HumanMessage
+import config
 
 
 OPTIMIZER_SYSTEM_PROMPT = """You are a code optimization tutor. Given working
@@ -45,6 +44,7 @@ def optimizer_node(state: dict) -> dict:
     """LangGraph node. Reads state['query'] and state.get('code', '')."""
     query = state.get("query", "")
     code = state.get("code", "")
+    problem_statement = state.get("problem_statement", "")
 
     rag = get_context(
         f"stdlib tool or technique relevant to optimizing: {query}",
@@ -54,22 +54,35 @@ def optimizer_node(state: dict) -> dict:
     user_prompt = (
         f"User's code:\n{code}\n\n"
         f"User's request: {query}\n\n"
+        f"Problem Statement:\n{problem_statement}\n\n"
         f"Reference context:\n{rag['context']}"
     )
 
-    response_text = call_llm(system=OPTIMIZER_SYSTEM_PROMPT, user=user_prompt)
+    llm = ChatGoogleGenerativeAI(model=config.MODEL_NAME)
+    
+    messages = [
+        SystemMessage(content=OPTIMIZER_SYSTEM_PROMPT),
+        HumanMessage(content=user_prompt)
+    ]
+    
+    try:
+        response = llm.invoke(messages)
+        response_text = response.content
+    except Exception as e:
+        response_text = f"Error generating optimization: {e}"
 
     return {
         "response": response_text,
         "agent_used": "optimizer",
-        "context": rag["context"],
-        "sources": rag["sources"],
-        "used_web_search": rag["used_web_search"],
+        "context": rag.get("context", ""),
+        "sources": rag.get("sources", []),
+        "used_web_search": rag.get("used_web_search", False),
     }
 
+optimizer = optimizer_node
 
 if __name__ == "__main__":
-    # Quick manual smoke test — run `python agents/optimizer.py` directly.
+    # Quick manual smoke test — run `python -m agents.optimizer` directly.
     bubble_sort_code = (
         "def bubble_sort(a):\n"
         "    for i in range(len(a)):\n"
@@ -78,7 +91,7 @@ if __name__ == "__main__":
         "                a[j], a[j + 1] = a[j + 1], a[j]\n"
         "    return a"
     )
-    result = optimizer_node({"query": "make this better", "code": bubble_sort_code})
+    result = optimizer({"query": "make this better", "code": bubble_sort_code})
     print(result["response"])
-    print("\nSources:", result["sources"])
-    print("Used web search:", result["used_web_search"])
+    print("\nSources:", result.get("sources"))
+    print("Used web search:", result.get("used_web_search"))

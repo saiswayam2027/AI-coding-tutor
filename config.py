@@ -14,14 +14,15 @@ from dotenv import load_dotenv
 from langchain_core.messages import HumanMessage, SystemMessage
 from langchain_google_genai import ChatGoogleGenerativeAI
 
+# Force HuggingFace to download embedding models into the project folder
+os.environ["HF_HOME"] = os.path.join(os.path.dirname(__file__), "models")
+
 load_dotenv()
 
 GOOGLE_API_KEY = os.getenv("GOOGLE_API_KEY")  # may be None during scaffold phase
 TAVILY_API_KEY = os.getenv("TAVILY_API_KEY")  # may be None during scaffold phase
 
-MODEL_NAME = "gemini-flash-lite-latest"  # gemini-2.0/2.5-flash retired for new API keys;
-# gemini-flash-latest resolves to gemini-3.6-flash, whose free tier is 5 req/min —
-# too low to run this test suite. The lite alias has a workable free-tier quota.
+MODEL_NAME = "gemini-3.5-flash-lite" 
 EMBED_MODEL = "all-MiniLM-L6-v2"
 CHROMA_DIR = "chroma_db"
 

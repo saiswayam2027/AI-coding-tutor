@@ -33,7 +33,7 @@ import config
 from agents.concept import concept
 from agents.error_detective import error_detective_agent as error_detective
 from agents.explainer import explainer
-from agents.hint import hint_node as hint
+from agents.hint import hint
 from agents.optimizer import optimizer_node as optimizer
 from agents.router import router
 from state import TutorState
@@ -146,7 +146,7 @@ def invoke_graph(state: TutorState) -> dict:
     Prefer this over calling app.invoke() directly so any future accidental
     cycle fails fast instead of hanging.
     """
-    return app.invoke(state, config={"recursion_limit": RECURSION_LIMIT})
+    return app.invoke(state, {"recursion_limit": RECURSION_LIMIT})
 
 
 if __name__ == "__main__":

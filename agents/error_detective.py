@@ -2,7 +2,7 @@
 
 Designed as a LangGraph-compatible node:
 
-    def error_detective_agent(state: TutorState) -> dict
+    def error_detective_agent(state: dict) -> dict
 
 It returns ONLY graph-state keys that it owns/modifies.
 """
@@ -88,7 +88,7 @@ def _build_llm():
     try:
         from langchain_google_genai import ChatGoogleGenerativeAI
 
-        model_name = os.getenv("GEMINI_MODEL", "gemini-3.6-flash")
+        model_name = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
 
         return ChatGoogleGenerativeAI(
             model=model_name,
@@ -294,5 +294,5 @@ them exactly; do not guess a different line number."""
     return output
 
 
-# Alias if M1 prefers the shorter node name in graph.py.
-error_agent = error_detective_agent
+# Alias for LangGraph imports in graph.py
+error_detective = error_detective_agent
