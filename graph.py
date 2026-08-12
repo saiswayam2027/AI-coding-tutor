@@ -25,8 +25,11 @@ grounding. error_detective additionally calls tools.sandbox.run_code() (M3).
 None of that exists yet at the graph-wiring level — this file just routes.
 """
 
+import logging
+
 from langgraph.graph import END, StateGraph
 
+import config
 from agents.concept import concept
 from agents.error_detective import error_detective
 from agents.explainer import explainer
@@ -34,6 +37,10 @@ from agents.hint import hint
 from agents.optimizer import optimizer
 from agents.router import router
 from state import TutorState
+
+logger = logging.getLogger(__name__)
+
+RECURSION_LIMIT = 25
 
 AGENT_NODES = {
     "concept": concept,
@@ -54,10 +61,43 @@ def unclear_fallback(state: TutorState) -> dict:
     }
 
 
+def safe_node(name: str, fn):
+    """Wrap a node so an exception inside it can't kill the whole invoke()
+    call — it degrades to a visible error_fallback response instead."""
+
+    def wrapped(state: TutorState) -> dict:
+        try:
+            return fn(state)
+        except Exception:
+            logger.exception("node '%s' raised", name)
+            return {
+                "response": "Something went wrong on my end — could you try rephrasing?",
+                "agent_used": "error_fallback",
+            }
+
+    return wrapped
+
+
+def _check_rewrite_invariant(state: TutorState) -> None:
+    # No-op today (nothing writes rewrite_count until the knowledge subgraph
+    # lands) but guards the invariant once it does: a "partial" grade should
+    # trigger at most one rewrite-and-retry before falling through.
+    rewrite_count = state.get("rewrite_count", 0)
+    if rewrite_count > config.MAX_REWRITES:
+        logger.warning(
+            "rewrite_count invariant violated: %s > MAX_REWRITES=%s",
+            rewrite_count,
+            config.MAX_REWRITES,
+        )
+
+
 def formatter(state: TutorState) -> dict:
+    _check_rewrite_invariant(state)
     agent_used = state.get("agent_used", "unknown")
-    used_web_search = state.get("used_web_search", False)
-    footer = f"\n\n---\n_agent: {agent_used} | web_search: {used_web_search}_"
+    footer = f"\n\n---\n_Answered by: {agent_used}"
+    if state.get("used_web_search"):
+        footer += " (used web search)"
+    footer += "_"
     return {"response": state.get("response", "") + footer}
 
 
@@ -68,11 +108,11 @@ def route_from_router(state: TutorState) -> str:
 def build_graph():
     graph = StateGraph(TutorState)
 
-    graph.add_node("router", router)
+    graph.add_node("router", safe_node("router", router))
     for name, fn in AGENT_NODES.items():
-        graph.add_node(name, fn)
-    graph.add_node("unclear", unclear_fallback)
-    graph.add_node("formatter", formatter)
+        graph.add_node(name, safe_node(name, fn))
+    graph.add_node("unclear", safe_node("unclear", unclear_fallback))
+    graph.add_node("formatter", safe_node("formatter", formatter))
 
     graph.set_entry_point("router")
 
@@ -100,6 +140,15 @@ def build_graph():
 app = build_graph()
 
 
+def invoke_graph(state: TutorState) -> dict:
+    """Invoke the compiled graph with a hard recursion-limit backstop.
+
+    Prefer this over calling app.invoke() directly so any future accidental
+    cycle fails fast instead of hanging.
+    """
+    return app.invoke(state, {"recursion_limit": RECURSION_LIMIT})
+
+
 if __name__ == "__main__":
     sample_inputs = [
         {"query": "what is a hash map?", "difficulty": "beginner"},
@@ -117,7 +166,7 @@ if __name__ == "__main__":
     ]
 
     for sample in sample_inputs:
-        result = app.invoke(sample)
+        result = invoke_graph(sample)
         print(f"intent={result.get('intent')}")
         print(f"response={result.get('response')}")
         print("-" * 60)
