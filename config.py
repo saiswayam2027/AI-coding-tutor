@@ -50,3 +50,10 @@ def get_llm_response(prompt: str, system: str | None = None) -> str:
     messages.append(HumanMessage(content=prompt))
     result = _get_llm().invoke(messages)
     return result.content
+
+
+def call_llm(system: str, user: str) -> str:
+    """Alias of get_llm_response() with (system, user) keyword names — same
+    client, same raise-on-failure contract, just the naming other agents
+    independently settled on."""
+    return get_llm_response(user, system=system)

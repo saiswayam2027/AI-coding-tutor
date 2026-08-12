@@ -31,10 +31,10 @@ from langgraph.graph import END, StateGraph
 
 import config
 from agents.concept import concept
-from agents.error_detective import error_detective
+from agents.error_detective import error_detective_agent as error_detective
 from agents.explainer import explainer
-from agents.hint import hint
-from agents.optimizer import optimizer
+from agents.hint import hint_node as hint
+from agents.optimizer import optimizer_node as optimizer
 from agents.router import router
 from state import TutorState
 
